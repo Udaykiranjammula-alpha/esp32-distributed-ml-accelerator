@@ -407,3 +407,9 @@ Embedded Systems & Machine Learning Engineering
 ## Project Summary
 
 This project implements distributed INT8 neural network inference across two ESP32 microcontrollers communicating over connectionless ESP-NOW. By partitioning a 16 → 16 → 4 Multi-Layer Perceptron across a Master and Worker node, the system verifies bit-exact inference parity against a unified single-device reference while measuring microsecond-level execution timing. The experimental results reveal that while embedded INT8 computation completes in microsecond-scale durations (9–13 µs), wireless communication overhead operates on a millisecond scale (~3.7 ms). This establishes an empirical case study on the communication-versus-computation trade-off in distributed edge TinyML systems.
+
+## Measuring overlapping inference
+
+Flash matching master and worker sketches after setting peer addresses. Capture serial output from master reset through at least 1,010 trials. Run `python benchmarks/report.py < serial.log > report.json` in Bash. The first ten trials are warm-up. Each successful row records sequence, local time, distributed end-to-end time, time through reply collection and worker time in microseconds. The last two values overlap. Never sum them. Compare medians and p95 alongside error counts. Run `python -m unittest discover -s benchmarks` for host tests.
+
+This branch changes the master scheduling. Earlier published measurements describe the original firmware. New device results are pending.

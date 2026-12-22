@@ -103,7 +103,7 @@ typedef struct {
 
 // State and buffer variables
 InferencePacket packet;
-volatile bool workerReady = false;
+QueueHandle_t replies = nullptr;
 WorkerResult workerResult;
 
 int32_t hidden[HIDDEN_SIZE];             // Aggregated hidden activation buffer (0-15)
@@ -124,33 +124,11 @@ void onReceive(
   const uint8_t *data,
   int len
 ) {
-  if (len != sizeof(WorkerResult)) {
-    Serial.println("Invalid worker result");
-    return;
-  }
-
-  memcpy(&workerResult, data, sizeof(workerResult));
-
-  // Merge worker activations into the upper partition of the hidden layer buffer
-  for (int i = 0; i < WORKER_NEURONS; i++) {
-    hidden[WORKER_NEURONS + i] = workerResult.hidden[i];
-  }
-
-  workerReady = true;
-}
-
-/**
- * @brief Callback triggered upon transmission completion of an ESP-NOW frame.
- */
-void onSend(
-  const wifi_tx_info_t *info,
-  esp_now_send_status_t status
-) {
-  if (status == ESP_NOW_SEND_SUCCESS) {
-    Serial.println("MASTER -> WORKER: SUCCESS");
-  } else {
-    Serial.println("MASTER -> WORKER: FAILED");
-  }
+  if (len != sizeof(WorkerResult) || !info ||
+      memcmp(info->src_addr, workerMAC, 6) != 0) return;
+  WorkerResult reply;
+  memcpy(&reply, data, sizeof(reply));
+  if (reply.type == 2) xQueueSend(replies, &reply, 0);
 }
 
 // ==============================================================================
@@ -359,8 +337,10 @@ void setup() {
   }
 
   // Register communication callbacks
+  replies = xQueueCreate(4, sizeof(WorkerResult));
+  if (!replies) return;
   esp_now_register_recv_cb(onReceive);
-  esp_now_register_send_cb(onSend);
+
 
   // Configure Worker peer
   esp_now_peer_info_t peerInfo = {};
@@ -405,145 +385,35 @@ void loop() {
   packet.type = 1;
   packet.sequence = sequenceNumber;
 
-  workerReady = false;
-
-  // 1. Calculate Master hidden partition (neurons 0-7)
-  Serial.println(
-    "MASTER: calculating hidden 0-7..."
-  );
-
-  unsigned long masterTime =
-    calculateMasterHidden();
-
-  Serial.print("MASTER hidden time: ");
-  Serial.print(masterTime);
-  Serial.println(" us");
-
-  // 2. Offload inputs to Worker node via ESP-NOW
-  Serial.println(
-    "MASTER: sending input to worker..."
-  );
-
-  unsigned long communicationStart =
-    micros();
-
-  esp_err_t status = esp_now_send(
-    workerMAC,
-    (uint8_t *)&packet,
-    sizeof(packet)
-  );
-
-  if (status != ESP_OK) {
-
-    Serial.println("INPUT SEND FAILED");
-
-    delay(3000);
-
+  if (!replies) { delay(1000); return; }
+  Serial.flush();
+  const uint32_t start = micros();
+  if (esp_now_send(workerMAC, (uint8_t *)&packet, sizeof(packet)) != ESP_OK) {
+    Serial.printf("trial,%lu,send_error\n", (unsigned long)sequenceNumber);
+    delay(1000);
     return;
   }
-
-  // 3. Await worker response with 5-second safety timeout
-  unsigned long timeout =
-    millis() + 5000;
-
-  while (
-    !workerReady &&
-    millis() < timeout
-  ) {
-    delay(1);
+  // Compute the local partition while the worker handles the same input.
+  const unsigned long masterTime = calculateMasterHidden();
+  const TickType_t began = xTaskGetTickCount();
+  const TickType_t budget = pdMS_TO_TICKS(5000);
+  for (;;) {
+    const TickType_t elapsed = xTaskGetTickCount() - began;
+    if (elapsed >= budget || !xQueueReceive(replies, &workerResult, budget - elapsed)) {
+      Serial.printf("trial,%lu,timeout\n", (unsigned long)sequenceNumber);
+      return;
+    }
+    if (workerResult.sequence == sequenceNumber) break;
   }
-
-  unsigned long communicationTime =
-    micros() - communicationStart;
-
-  if (!workerReady) {
-
-    Serial.println();
-    Serial.println("WORKER TIMEOUT");
-
-    delay(3000);
-
-    return;
-  }
-
-  Serial.println(
-    "WORKER RESULT RECEIVED"
-  );
-
-  Serial.print("Worker compute time: ");
-  Serial.print(workerResult.computeTimeUs);
-  Serial.println(" us");
-
-  Serial.print("Communication + worker: ");
-  Serial.print(communicationTime);
-  Serial.println(" us");
-
-  // 4. Compute final output layer
-  unsigned long outputTime =
-    calculateOutput();
-
-  Serial.print("Output layer time: ");
-  Serial.print(outputTime);
-  Serial.println(" us");
-
+  const uint32_t communicationTime = micros() - start;
+  memcpy(hidden + WORKER_NEURONS, workerResult.hidden, sizeof(workerResult.hidden));
+  const unsigned long outputTime = calculateOutput();
+  const uint32_t total = micros() - start;
+  const unsigned long referenceTime = calculateReference();
+  const bool correct = verify();
+  Serial.printf("trial,%lu,%s,%lu,%lu,%lu,%lu\n", (unsigned long)sequenceNumber,
+                correct ? "ok" : "mismatch", referenceTime, (unsigned long)total,
+                (unsigned long)communicationTime, (unsigned long)workerResult.computeTimeUs);
   printOutput();
-
-  // 5. Compute single-ESP32 reference baseline
-  Serial.println();
-  Serial.println(
-    "Running single-ESP32 reference..."
-  );
-
-  unsigned long referenceTime =
-    calculateReference();
-
-  Serial.print("Single ESP32 inference: ");
-  Serial.print(referenceTime);
-  Serial.println(" us");
-
-  // 6. Verify correctness
-  bool correct = verify();
-
-  // 7. Output benchmark telemetry
-  Serial.println();
-  Serial.println("========================================");
-  Serial.println("ML BENCHMARK");
-  Serial.println("========================================");
-
-  Serial.print("Single ESP32: ");
-  Serial.print(referenceTime);
-  Serial.println(" us");
-
-  Serial.print("Master Layer 1: ");
-  Serial.print(masterTime);
-  Serial.println(" us");
-
-  Serial.print("Worker Layer 1: ");
-  Serial.print(workerResult.computeTimeUs);
-  Serial.println(" us");
-
-  Serial.print("Output Layer: ");
-  Serial.print(outputTime);
-  Serial.println(" us");
-
-  Serial.print(
-    "Total communication + worker: "
-  );
-
-  Serial.print(communicationTime);
-  Serial.println(" us");
-
-  Serial.println();
-
-  if (correct) {
-    Serial.println("RESULT: CORRECT");
-  } else {
-    Serial.println("RESULT: FAILED");
-  }
-
-  Serial.println(
-    "========================================"
-  );
-
-  delay(5000);
+  delay(100);
 }
