@@ -1,6 +1,8 @@
 # Empirical Benchmark Results & Latency Analysis
 
-This document provides the verified experimental benchmark measurements, timing decomposition, and distributed scaling analysis for the **ESP32 Distributed INT8 Machine Learning Accelerator**.
+**Historical measurements.** The serial capture below reports outputs 151, 137, 153 and 124. The input and weights in revision 9f12e98 instead produce 39, 20, 14 and 59. A Python calculation and a Clang constant evaluation of the reference arithmetic agree. The reason for the discrepancy is unknown.
+
+Keep this log as a historical observation. Before comparing performance, flash both boards from the same revision, capture the input and outputs, verify them against the software reference and save the revision with the new timing log. No timing improvement has been verified for this branch.
 
 ---
 
