@@ -100,25 +100,11 @@ void onReceive(
   int len
 ) {
 
-  if (len != sizeof(InferencePacket)) {
-    Serial.println(
-      "Invalid packet"
-    );
-    return;
-  }
-
+  if (len != sizeof(InferencePacket) || !info ||
+      memcmp(info->src_addr, masterMAC, 6) != 0) return;
   InferencePacket packet;
-
-  memcpy(
-    &packet,
-    data,
-    sizeof(packet)
-  );
-
-  Serial.println();
-  Serial.println(
-    "WORKER: INPUT RECEIVED"
-  );
+  memcpy(&packet, data, sizeof(packet));
+  if (packet.type != 1) return;
 
   // High-resolution compute timing benchmark
   unsigned long start = micros();
@@ -161,60 +147,8 @@ void onReceive(
     packet.sequence;
 
   // Transmit intermediate activations back to Master
-  esp_err_t status =
-    esp_now_send(
-      masterMAC,
-      (uint8_t *)&result,
-      sizeof(result)
-    );
-
-  Serial.print(
-    "Worker compute time: "
-  );
-
-  Serial.print(
-    result.computeTimeUs
-  );
-
-  Serial.println(" us");
-
-  if (status == ESP_OK) {
-
-    Serial.println(
-      "WORKER: RESULT QUEUED"
-    );
-
-  } else {
-
-    Serial.println(
-      "WORKER: SEND FAILED"
-    );
-  }
-}
-
-/**
- * @brief Callback triggered upon transmission completion of an ESP-NOW frame.
- */
-void onSend(
-  const wifi_tx_info_t *info,
-  esp_now_send_status_t status
-) {
-
-  if (
-    status ==
-    ESP_NOW_SEND_SUCCESS
-  ) {
-
-    Serial.println(
-      "WORKER -> MASTER: SUCCESS"
-    );
-
-  } else {
-
-    Serial.println(
-      "WORKER -> MASTER: FAILED"
-    );
-  }
+  // The master counts missing replies. Avoid UART traffic on the Wi-Fi task.
+  esp_now_send(masterMAC, (uint8_t *)&result, sizeof(result));
 }
 
 // ==============================================================================
@@ -262,9 +196,7 @@ void setup() {
     onReceive
   );
 
-  esp_now_register_send_cb(
-    onSend
-  );
+
 
   // Configure Master peer
   esp_now_peer_info_t peerInfo = {};

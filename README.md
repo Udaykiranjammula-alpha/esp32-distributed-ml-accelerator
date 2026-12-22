@@ -1,5 +1,10 @@
 # ESP32 Distributed INT8 Machine Learning Accelerator
 
+## [Interactive preview](https://udaykiranjammula-alpha.github.io/esp32-distributed-ml-accelerator/)
+
+Generate larger synthetic networks with `python benchmarks/scale.py 64 generated64`. Choose 32, 64 or 96 and a fresh directory. Both hidden partitions use matching test weights. Verify peer addresses before flashing. Run `python benchmarks/live_view.py serial.log` on a Tk desktop to follow a UTF-8 capture at 115200 baud. The chart shows distributed time. Five host tests passed. Firmware and performance remain unverified.
+
+
 An experimental embedded computing project implementing distributed INT8 neural network inference across two physical ESP32 microcontrollers communicating over connectionless ESP-NOW.
 
 ---

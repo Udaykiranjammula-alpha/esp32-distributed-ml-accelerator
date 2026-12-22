@@ -323,7 +323,7 @@ void setup() {
   Serial.println("ESP32 #1 - DISTRIBUTED INT8 ML MASTER");
   Serial.println("========================================");
 
-  Serial.println("Network: 16 -> 16 -> 4");
+  Serial.printf("Network: %d -> %d -> %d\n", INPUT_SIZE, HIDDEN_SIZE, OUTPUT_SIZE);
   Serial.println("Activation: ReLU");
   Serial.println("Input: INT8");
   Serial.println("Accumulator: INT32");
@@ -339,7 +339,7 @@ void setup() {
   // Register communication callbacks
   replies = xQueueCreate(4, sizeof(WorkerResult));
   if (!replies) return;
-  esp_now_register_recv_cb(onReceive);
+  if (esp_now_register_recv_cb(onReceive) != ESP_OK) { vQueueDelete(replies); replies = nullptr; return; }
 
 
   // Configure Worker peer
@@ -394,7 +394,7 @@ void loop() {
     return;
   }
   // Compute the local partition while the worker handles the same input.
-  const unsigned long masterTime = calculateMasterHidden();
+  calculateMasterHidden();
   const TickType_t began = xTaskGetTickCount();
   const TickType_t budget = pdMS_TO_TICKS(5000);
   for (;;) {
@@ -407,7 +407,7 @@ void loop() {
   }
   const uint32_t communicationTime = micros() - start;
   memcpy(hidden + WORKER_NEURONS, workerResult.hidden, sizeof(workerResult.hidden));
-  const unsigned long outputTime = calculateOutput();
+  calculateOutput();
   const uint32_t total = micros() - start;
   const unsigned long referenceTime = calculateReference();
   const bool correct = verify();
